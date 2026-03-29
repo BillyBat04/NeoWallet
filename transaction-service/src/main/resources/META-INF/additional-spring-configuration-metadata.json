@@ -1,0 +1,10 @@
+{
+  "properties": [
+    {
+      "name": "app.outbox.publish-delay-ms",
+      "type": "java.lang.Long",
+      "defaultValue": 3000,
+      "description": "Delay in milliseconds between outbox event publish cycles."
+    }
+  ]
+}

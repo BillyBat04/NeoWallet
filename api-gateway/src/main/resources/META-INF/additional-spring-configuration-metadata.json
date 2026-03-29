@@ -1,0 +1,19 @@
+{
+  "properties": [
+    {
+      "name": "routes.customer-service",
+      "type": "java.lang.String",
+      "description": "Base URL for the customer microservice."
+    },
+    {
+      "name": "routes.wallet-service",
+      "type": "java.lang.String",
+      "description": "Base URL for the wallet microservice."
+    },
+    {
+      "name": "routes.transaction-service",
+      "type": "java.lang.String",
+      "description": "Base URL for the transaction microservice."
+    }
+  ]
+}

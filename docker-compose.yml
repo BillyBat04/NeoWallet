@@ -1,0 +1,238 @@
+version: "3.9"
+
+services:
+  postgres-identity:
+    image: postgres:16-alpine
+    container_name: postgres-identity
+    environment:
+      POSTGRES_DB: identity_db
+      POSTGRES_USER: neowallet
+      POSTGRES_PASSWORD: neowallet_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_identity_data:/var/lib/postgresql/data
+    networks:
+      - neowallet-net
+
+  postgres-customer:
+    image: postgres:16-alpine
+    container_name: postgres-customer
+    environment:
+      POSTGRES_DB: customer_db
+      POSTGRES_USER: neowallet
+      POSTGRES_PASSWORD: neowallet_secret
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_customer_data:/var/lib/postgresql/data
+    networks:
+      - neowallet-net
+
+  postgres-wallet:
+    image: postgres:16-alpine
+    container_name: postgres-wallet
+    environment:
+      POSTGRES_DB: wallet_db
+      POSTGRES_USER: neowallet
+      POSTGRES_PASSWORD: neowallet_secret
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_wallet_data:/var/lib/postgresql/data
+    networks:
+      - neowallet-net
+
+  postgres-transaction:
+    image: postgres:16-alpine
+    container_name: postgres-transaction
+    environment:
+      POSTGRES_DB: transaction_db
+      POSTGRES_USER: neowallet
+      POSTGRES_PASSWORD: neowallet_secret
+    ports:
+      - "5435:5432"
+    volumes:
+      - postgres_transaction_data:/var/lib/postgresql/data
+    networks:
+      - neowallet-net
+
+  mongodb:
+    image: mongo:7-jammy
+    container_name: mongodb-notification
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: neowallet
+      MONGO_INITDB_ROOT_PASSWORD: neowallet_secret
+      MONGO_INITDB_DATABASE: notification_db
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - neowallet-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis-wallet
+    command: redis-server --requirepass neowallet_secret
+    ports:
+      - "6379:6379"
+    networks:
+      - neowallet-net
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - neowallet-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    networks:
+      - neowallet-net
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    container_name: keycloak
+    command: start-dev --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres-identity:5432/identity_db
+      KC_DB_USERNAME: neowallet
+      KC_DB_PASSWORD: neowallet_secret
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin_secret
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./keycloak/neowallet-realm.json:/opt/keycloak/data/import/neowallet-realm.json
+    depends_on:
+      - postgres-identity
+    networks:
+      - neowallet-net
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    container_name: api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://keycloak:8080/realms/neowallet
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      WALLET_SERVICE_URL: http://wallet-service:8082
+      TRANSACTION_SERVICE_URL: http://transaction-service:8083
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: neowallet_secret
+    depends_on:
+      - keycloak
+      - redis
+    networks:
+      - neowallet-net
+
+  customer-service:
+    build:
+      context: .
+      dockerfile: customer-service/Dockerfile
+    container_name: customer-service
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-customer:5432/customer_db
+      SPRING_DATASOURCE_USERNAME: neowallet
+      SPRING_DATASOURCE_PASSWORD: neowallet_secret
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://keycloak:8080/realms/neowallet
+    depends_on:
+      - postgres-customer
+      - keycloak
+    networks:
+      - neowallet-net
+
+  wallet-service:
+    build:
+      context: .
+      dockerfile: wallet-service/Dockerfile
+    container_name: wallet-service
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-wallet:5432/wallet_db
+      SPRING_DATASOURCE_USERNAME: neowallet
+      SPRING_DATASOURCE_PASSWORD: neowallet_secret
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: neowallet_secret
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://keycloak:8080/realms/neowallet
+    depends_on:
+      - postgres-wallet
+      - redis
+      - kafka
+      - keycloak
+    networks:
+      - neowallet-net
+
+  transaction-service:
+    build:
+      context: .
+      dockerfile: transaction-service/Dockerfile
+    container_name: transaction-service
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-transaction:5432/transaction_db
+      SPRING_DATASOURCE_USERNAME: neowallet
+      SPRING_DATASOURCE_PASSWORD: neowallet_secret
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://keycloak:8080/realms/neowallet
+    depends_on:
+      - postgres-transaction
+      - kafka
+      - keycloak
+    networks:
+      - neowallet-net
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: notification-service/Dockerfile
+    container_name: notification-service
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_DATA_MONGODB_URI: mongodb://neowallet:neowallet_secret@mongodb:27017/notification_db?authSource=admin
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    depends_on:
+      - mongodb
+      - kafka
+    networks:
+      - neowallet-net
+
+volumes:
+  postgres_identity_data:
+  postgres_customer_data:
+  postgres_wallet_data:
+  postgres_transaction_data:
+  mongo_data:
+
+networks:
+  neowallet-net:
+    driver: bridge
